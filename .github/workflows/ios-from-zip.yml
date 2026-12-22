@@ -8,13 +8,14 @@ on:
     branches: [main]
     paths:
       - "Manga-0.2.0-source.zip"
+      - ".github/workflows/ios-from-zip.yml"
 
 permissions:
   contents: read
 
 jobs:
   build-unsigned-ipa:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
