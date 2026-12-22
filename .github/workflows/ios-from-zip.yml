@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "Manga-0.2.0-source.zip"
+      - "Manga-*-source.zip"
       - ".github/workflows/ios-from-zip.yml"
 
 permissions:
@@ -26,7 +26,9 @@ jobs:
           SRC="${{ runner.temp }}/manga-src"
           rm -rf "$SRC"
           mkdir -p "$SRC"
-          unzip -q "Manga-0.2.0-source.zip" -d "$SRC"
+          ZIP=$(ls -1 Manga-*-source.zip | sort -V | tail -n 1)
+          echo "source archive: $ZIP"
+          unzip -q "$ZIP" -d "$SRC"
           ls -la "$SRC" | head -30
 
       - uses: actions/setup-node@v4
