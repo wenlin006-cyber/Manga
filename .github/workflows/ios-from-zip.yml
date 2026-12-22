@@ -1,0 +1,91 @@
+name: Build Manga IPA from source archive
+
+# 引导用 workflow：本地 Windows 做不出 IPA，先把源码 zip 传上来，用 GitHub 的 macOS runner 构建。
+# 触发：推送/更新仓库根目录的 Manga-0.2.0-source.zip，或在 Actions 页面手动 Run workflow。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "Manga-0.2.0-source.zip"
+
+permissions:
+  contents: read
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract source archive
+        run: |
+          set -e
+          SRC="${{ runner.temp }}/manga-src"
+          rm -rf "$SRC"
+          mkdir -p "$SRC"
+          unzip -q "Manga-0.2.0-source.zip" -d "$SRC"
+          ls -la "$SRC" | head -30
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        working-directory: ${{ runner.temp }}/manga-src
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Read version
+        id: ver
+        working-directory: ${{ runner.temp }}/manga-src
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Build web app
+        working-directory: ${{ runner.temp }}/manga-src
+        run: npm run build
+
+      - name: Sync Capacitor iOS
+        working-directory: ${{ runner.temp }}/manga-src
+        run: npx cap sync ios
+
+      - name: Build unsigned .app
+        working-directory: ${{ runner.temp }}/manga-src/ios/App
+        run: |
+          set -o pipefail
+          echo "--- xcodebuild -list ---"
+          xcodebuild -project App.xcodeproj -list || true
+          COMMON=(-project App.xcodeproj -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="")
+          if ! xcodebuild "${COMMON[@]}" -target App build 2>&1 | tee xcodebuild.log; then
+            echo "--- target App failed, retry with scheme App ---"
+            xcodebuild "${COMMON[@]}" -scheme App build 2>&1 | tee -a xcodebuild.log
+          fi
+          test -d build/Build/Products/Release-iphoneos/App.app
+
+      - name: Package IPA
+        working-directory: ${{ runner.temp }}/manga-src/ios/App
+        run: |
+          set -e
+          rm -rf Payload
+          OUT="Manga-${{ steps.ver.outputs.version }}-unsigned.ipa"
+          rm -f "$OUT"
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry "$OUT" Payload
+          rm -rf Payload
+          ls -lh "$OUT"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Manga-${{ steps.ver.outputs.version }}-unsigned-ipa
+          path: ${{ runner.temp }}/manga-src/ios/App/Manga-${{ steps.ver.outputs.version }}-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload Xcode log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/manga-src/ios/App/xcodebuild.log
+          if-no-files-found: ignore
