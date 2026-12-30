@@ -1,6 +1,7 @@
 name: Build Manga IPA from source archive
 
 # 引导用 workflow：本地 Windows 做不出 IPA，先把源码 zip 传上来，用 GitHub 的 macOS runner 构建。
+# runner: macos-26-intel（0.2.0~0.3.1 已验证）
 # 触发：推送/更新仓库根目录的 Manga-0.2.0-source.zip，或在 Actions 页面手动 Run workflow。
 on:
   workflow_dispatch:
@@ -15,7 +16,7 @@ permissions:
 
 jobs:
   build-unsigned-ipa:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
