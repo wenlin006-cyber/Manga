@@ -68,7 +68,7 @@ jobs:
           mkdir -p build/ipa/Payload
           cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
           (cd build/ipa && zip -qry "../$ipa" Payload)
-          echo "IPA=build/$ipa" >> "$GITHUB_ENV"
+          echo "IPA=$(pwd)/build/$ipa" >> "$GITHUB_ENV"
           shasum -a 256 "build/$ipa"
 
       - uses: actions/upload-artifact@v4
