@@ -1,95 +1,78 @@
-name: Build Manga IPA from source archive
+name: Build Manga Flutter IPA from source archive
 
-# 引导用 workflow：本地 Windows 做不出 IPA，先把源码 zip 传上来，用 GitHub 的 macOS runner 构建。
-# runner: macos-26-intel（0.2.0~0.3.1 已验证）
-# 触发：推送/更新仓库根目录的 Manga-0.2.0-source.zip，或在 Actions 页面手动 Run workflow。
+# Manga 0.4.0 Flutter 版的构建入口：上传 Manga-Flutter-*-source.zip 后由 macOS runner 构建未签名 IPA。
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - "Manga-*-source.zip"
+      - "Manga-Flutter-*-source.zip"
       - ".github/workflows/ios-from-zip.yml"
 
 permissions:
   contents: read
 
 jobs:
-  build-unsigned-ipa:
+  flutter-ios:
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract source archive
+      - name: Extract Flutter source archive
         run: |
           set -e
-          SRC="${{ runner.temp }}/manga-src"
+          SRC="${{ runner.temp }}/manga-flutter-src"
           rm -rf "$SRC"
           mkdir -p "$SRC"
-          ZIP=$(ls -1 Manga-*-source.zip | sort -V | tail -n 1)
+          ZIP=$(ls -1 Manga-Flutter-*-source.zip | sort -V | tail -n 1)
           echo "source archive: $ZIP"
           unzip -q "$ZIP" -d "$SRC"
-          ls -la "$SRC" | head -30
+          test -f "$SRC/manga-flutter/pubspec.yaml"
+          ls -la "$SRC/manga-flutter" | head -30
 
-      - uses: actions/setup-node@v4
+      - uses: subosito/flutter-action@v2
         with:
-          node-version: "24"
+          flutter-version: 3.47.9
+          channel: stable
+          cache: true
 
-      - name: Install dependencies
-        working-directory: ${{ runner.temp }}/manga-src
-        run: npm ci --ignore-scripts --no-audit --no-fund
-
-      - name: Read version
-        id: ver
-        working-directory: ${{ runner.temp }}/manga-src
-        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: Build web app
-        working-directory: ${{ runner.temp }}/manga-src
-        run: npm run build
-
-      - name: Sync Capacitor iOS
-        working-directory: ${{ runner.temp }}/manga-src
-        run: npx cap sync ios
-
-      - name: Build unsigned .app
-        working-directory: ${{ runner.temp }}/manga-src/ios/App
+      - name: Flutter / Xcode versions
+        working-directory: ${{ runner.temp }}/manga-flutter-src/manga-flutter
         run: |
-          set -o pipefail
-          echo "--- xcodebuild -list ---"
-          xcodebuild -project App.xcodeproj -list || true
-          COMMON=(-project App.xcodeproj -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="")
-          if ! xcodebuild "${COMMON[@]}" -target App build 2>&1 | tee xcodebuild.log; then
-            echo "--- target App failed, retry with scheme App ---"
-            xcodebuild "${COMMON[@]}" -scheme App build 2>&1 | tee -a xcodebuild.log
-          fi
-          test -d build/Build/Products/Release-iphoneos/App.app
+          flutter --version
+          xcodebuild -version
+
+      - name: Flutter pub get
+        working-directory: ${{ runner.temp }}/manga-flutter-src/manga-flutter
+        run: flutter pub get
+
+      - name: Analyze and test
+        working-directory: ${{ runner.temp }}/manga-flutter-src/manga-flutter
+        run: |
+          flutter analyze
+          flutter test
+
+      - name: Build iOS unsigned .app
+        working-directory: ${{ runner.temp }}/manga-flutter-src/manga-flutter
+        run: flutter build ios --release --no-codesign
 
       - name: Package IPA
-        working-directory: ${{ runner.temp }}/manga-src/ios/App
+        working-directory: ${{ runner.temp }}/manga-flutter-src/manga-flutter
         run: |
           set -e
-          rm -rf Payload
-          OUT="Manga-${{ steps.ver.outputs.version }}-unsigned.ipa"
-          rm -f "$OUT"
-          mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
-          zip -qry "$OUT" Payload
-          rm -rf Payload
-          ls -lh "$OUT"
+          version=$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' pubspec.yaml)
+          echo "version=$version"
+          ipa="Manga-$version-flutter-unsigned.ipa"
+          rm -rf build/ipa
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
+          (cd build/ipa && zip -qry "../$ipa" Payload)
+          echo "IPA=build/$ipa" >> "$GITHUB_ENV"
+          shasum -a 256 "build/$ipa"
 
-      - name: Upload IPA
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: Manga-${{ steps.ver.outputs.version }}-unsigned-ipa
-          path: ${{ runner.temp }}/manga-src/ios/App/Manga-${{ steps.ver.outputs.version }}-unsigned.ipa
+          name: Manga-Flutter-ios
+          path: ${{ env.IPA }}
           if-no-files-found: error
-
-      - name: Upload Xcode log on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: xcodebuild-log
-          path: ${{ runner.temp }}/manga-src/ios/App/xcodebuild.log
-          if-no-files-found: ignore
